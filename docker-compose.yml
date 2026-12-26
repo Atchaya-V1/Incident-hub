@@ -1,0 +1,134 @@
+services:
+  db:
+    image: postgres:17
+    container_name: incidenthub-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-incidenthub}
+      POSTGRES_USER: ${POSTGRES_USER:-incidenthub_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-incidenthub_user} -d ${POSTGRES_DB:-incidenthub}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - incidenthub-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: incidenthub-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    expose:
+      - "6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - incidenthub-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: incidenthub-backend
+    command: python manage.py runserver 0.0.0.0:8000
+    ports:
+      - "8000:8000"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-incidenthub}
+      POSTGRES_USER: ${POSTGRES_USER:-incidenthub_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+      INTERNAL_MONITORING_TOKEN: ${INTERNAL_MONITORING_TOKEN:-incidenthub-internal-dev-monitoring-token}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - incidenthub-net
+
+  scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: incidenthub-scheduler
+    command: python manage.py run_scheduler
+    deploy:
+      replicas: 1
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-incidenthub}
+      POSTGRES_USER: ${POSTGRES_USER:-incidenthub_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - incidenthub-net
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: incidenthub-worker
+    command: python manage.py rqworker monitoring
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-incidenthub}
+      POSTGRES_USER: ${POSTGRES_USER:-incidenthub_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - incidenthub-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: incidenthub-frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    profiles:
+      - frontend
+    networks:
+      - incidenthub-net
+
+volumes:
+  postgres_data:
+    external: true
+    name: incidenthub_data
+
+  redis_data:
+
+networks:
+  incidenthub-net:
+    driver: bridge
